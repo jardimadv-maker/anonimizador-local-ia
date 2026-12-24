@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "Se você usar este programa, cite-o como indicado abaixo."
 type: software
 title: "Anonimizador Local com IA"
-version: "1.2.2"
+version: "1.2.3"
 date-released: "2026-12-24"
 doi: 10.5281/zenodo.25608351
 license: Apache-2.0

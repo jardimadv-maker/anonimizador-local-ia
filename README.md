@@ -120,14 +120,17 @@ Detalhes, modelo de ameaça e boas práticas: [docs/SEGURANCA.md](docs/SEGURANCA
 ## Limitações
 
 - **A anonimização é automática e pode falhar.** Apelidos raros, sobrenomes isolados e fatos muito específicos (data e local exatos, valores incomuns) podem identificar alguém. **Revise sempre antes de compartilhar.**
+- **Tabelas:** os dados são ocultados pelo título da coluna ou da linha ("Nome", "RG", "Nascimento"...). Nomes sob outros títulos, como "Testemunha" ou "Filiação", podem continuar visíveis; confira a lista "Possíveis nomes que ficaram visíveis".
 - **PDF digitalizado (só imagem) não é lido.** Não há OCR; o Anonimizador avisa quais páginas ficaram sem texto.
 - **Arquivo .doc (Word antigo) não é aceito.** Salve como .docx.
 - **Juridicamente, é pseudonimização.** Como você guarda a chave, os dados ainda são pessoais para a LGPD, mas quem recebe só o texto não consegue reverter.
 - A IA local é um modelo pequeno: ela ajuda a achar nomes, mas não substitui a sua revisão.
 
-## Correção importante na versão 1.2.2
+## Correções importantes
 
-Até a versão 1.2.1, alguns dados podiam **continuar visíveis**:
+**Versão 1.2.3.** Até a versão 1.2.2, dados que estavam numa **tabela dentro de um PDF** podiam **continuar visíveis**, quase sempre sem aviso: nomes, RG, CNH, placa, conta e data de nascimento, principalmente quando o título ficava no alto da coluna. O PDF não guarda as colunas, só a posição de cada texto; agora elas são remontadas. Número de OAB (quando marcado) e "Nascido em" em tabela também passaram a ser ocultados.
+
+**Versão 1.2.2.** Até a versão 1.2.1, também podiam continuar visíveis:
 
 - RG, CNH, RENAVAM, placa, agência, conta e data de nascimento (e CPF ou CNPJ sem pontuação) quando o rótulo estava em **negrito** ou numa **tabela** do Word;
 - dados em células de tabela com mais de um parágrafo;
@@ -153,7 +156,7 @@ Esta é uma ferramenta de apoio. Ela não constitui aconselhamento jurídico nem
 
 ## Como citar
 
-JARDIM, Daniel Fleischer. **Anonimizador Local com IA**. Versão 1.2.2. Zenodo, 2026. Software. DOI: [10.5281/zenodo.25608351](https://doi.org/10.5281/zenodo.25608351).
+JARDIM, Daniel Fleischer. **Anonimizador Local com IA**. Versão 1.2.3. Zenodo, 2026. Software. DOI: [10.5281/zenodo.25608351](https://doi.org/10.5281/zenodo.25608351).
 
 O botão *Cite this repository*, na página do projeto no GitHub, traz a citação em outros formatos.
 
