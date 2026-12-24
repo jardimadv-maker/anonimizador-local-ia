@@ -1,6 +1,6 @@
 # Anonimizador Local com IA
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25608352.svg)](https://doi.org/10.5281/zenodo.25608352)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25608351.svg)](https://doi.org/10.5281/zenodo.25608351)
 
 **Anonimize processos e documentos jurídicos no seu próprio computador, com IA local, antes de usar qualquer IA na nuvem.**
 
@@ -125,6 +125,16 @@ Detalhes, modelo de ameaça e boas práticas: [docs/SEGURANCA.md](docs/SEGURANCA
 - **Juridicamente, é pseudonimização.** Como você guarda a chave, os dados ainda são pessoais para a LGPD, mas quem recebe só o texto não consegue reverter.
 - A IA local é um modelo pequeno: ela ajuda a achar nomes, mas não substitui a sua revisão.
 
+## Correção importante na versão 1.2.2
+
+Até a versão 1.2.1, alguns dados podiam **continuar visíveis**:
+
+- RG, CNH, RENAVAM, placa, agência, conta e data de nascimento (e CPF ou CNPJ sem pontuação) quando o rótulo estava em **negrito** ou numa **tabela** do Word;
+- dados em células de tabela com mais de um parágrafo;
+- nomes com uma palavra iniciada por "E" (como "Eduarda") ou, em maiúsculas, por "DA", "DE" ou "DO" (como "DORNELES").
+
+Se você usou uma versão anterior, **baixe a nova e confira os textos que já anonimizou**.
+
 ## Perguntas frequentes
 
 **Preciso de internet?** Não. Nem para abrir, nem para ler PDF e Word, nem para a IA local.
@@ -143,7 +153,7 @@ Esta é uma ferramenta de apoio. Ela não constitui aconselhamento jurídico nem
 
 ## Como citar
 
-JARDIM, Daniel Fleischer. **Anonimizador Local com IA**. Versão 1.2.1. Zenodo, 2026. Software. DOI: [10.5281/zenodo.25608352](https://doi.org/10.5281/zenodo.25608352).
+JARDIM, Daniel Fleischer. **Anonimizador Local com IA**. Versão 1.2.2. Zenodo, 2026. Software. DOI: [10.5281/zenodo.25608351](https://doi.org/10.5281/zenodo.25608351).
 
 O botão *Cite this repository*, na página do projeto no GitHub, traz a citação em outros formatos.
 

@@ -336,6 +336,12 @@ function _docHtmlBlocos(html) {
     if (tag === 'em' || tag === 'i') return '*' + dentro.trim() + '* ';
     return dentro;
   };
+  // texto da celula: cada paragrafo ou quebra vira uma linha (sem isso, "CPF: ...-00" e "RG: ..." saiam colados)
+  const celula = td => {
+    const ler = no => no.nodeType === 3 ? no.textContent.replace(/\s+/g, ' ') : no.nodeType !== 1 || /^(?:script|style)$/i.test(no.tagName) ? ''
+      : /^br$/i.test(no.tagName) ? '\n' : /^(?:p|div|li|h[1-6]|tr|td|th|blockquote|pre)$/i.test(no.tagName) ? '\n' + [...no.childNodes].map(ler).join('') + '\n' : [...no.childNodes].map(ler).join('');
+    return [...td.childNodes].map(ler).join('').split('\n').map(limpar).filter(Boolean).join('\n');
+  };
   const limpar = s => s.replace(/\s+/g, ' ').replace(/\s+([.,;:!?])/g, '$1').trim();
   const andar = el => {
     for (const no of el.children) {
@@ -351,7 +357,7 @@ function _docHtmlBlocos(html) {
         });
       }
       else if (tag === 'table') {
-        const linhas = [...no.querySelectorAll('tr')].map(tr => [...tr.children].map(td => limpar(td.textContent)));
+        const linhas = [...no.querySelectorAll('tr')].map(tr => [...tr.children].map(celula));
         if (linhas.length) blocos.push({ tipo: 'tabela', linhas });
       }
       else if (tag === 'script' || tag === 'style') continue;
@@ -386,7 +392,7 @@ async function _docLer(arquivo, progresso) {
 function _docMarkdown(blocos, cabecalho) {
   const out = [cabecalho];
   const escLinha = t => t.replace(/^(#|>|[-*+]\s|\d+\.\s)/, '\\$1');
-  const cel = t => (t || '').replace(/\|/g, '\\|');
+  const cel = t => (t || '').replace(/\n/g, ' ').replace(/\|/g, '\\|');
   blocos.forEach((b, i) => {
     const ant = blocos[i - 1];
     if (b.tipo === 'h1') out.push('# ' + b.texto);
@@ -416,7 +422,7 @@ function _docTexto(blocos, cabecalho) {
     if (b.tipo === 'h1' || b.tipo === 'h2' || b.tipo === 'h3') out.push(b.texto.toUpperCase());
     else if (b.tipo === 'p' || b.tipo === 'md') out.push(b.texto);
     else if (b.tipo === 'li') { if (ant && ant.tipo === 'li') out[out.length - 1] += '\n' + b.texto; else out.push(b.texto); }
-    else if (b.tipo === 'tabela') out.push(b.linhas.map(l => l.join(' | ')).join('\n'));
+    else if (b.tipo === 'tabela') out.push(b.linhas.map(l => l.map(c => (c || '').replace(/\n/g, ' ')).join(' | ')).join('\n'));
     else if (b.tipo === 'pagina') out.push('---------- pagina ' + b.n + ' ----------');
     else if (b.tipo === 'sem-texto') out.push('[Pagina ' + b.n + ' sem texto: provavelmente digitalizada. Este leitor nao faz OCR.]');
   });
@@ -425,7 +431,11 @@ function _docTexto(blocos, cabecalho) {
 
 // ---------- Anonimizacao ----------
 const _normTxt = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’`]/g, "'").toLowerCase().replace(/\s+/g, ' ').trim();
-const _NUM = '(?:n[º°o.]*\\s*)?(?:sob\\s+(?:o\\s+)?n[º°o.]*\\s*)?[:\\-]?\\s*';
+// Entre o rotulo e o valor pode haver marca de negrito/italico ("**RG:** 123") ou a barra de uma tabela em Markdown ("RG | 123")
+const _MARCAS = '[\\s*_]*';
+const _NUM = '(?:n[º°o.]*' + _MARCAS + ')?(?:sob\\s+(?:o\\s+)?n[º°o.]*' + _MARCAS + ')?[:\\-|]?[\\s*_|]*';
+const _INICIO = '(?<![A-Za-zÀ-ÿ0-9])';   // no lugar de \\b, que nao funciona depois de "_"
+const _DATA_NASC = '\\d{1,2}[\\/.\\-]\\d{1,2}[\\/.\\-]\\d{2,4}|\\d{1,2}[º°o]?\\s+de\\s+[a-zç]{4,9}\\s+de\\s+\\d{4}';
 // Digitos verificadores (Receita Federal): evitam tratar qualquer numero de 11 ou 14 digitos como CPF/CNPJ
 function _cpfValido(s) {
   const d = String(s).replace(/\D/g, '');
@@ -444,16 +454,16 @@ const _DOC_PADROES = [
   { cat: 'processo', rot: 'PROCESSO', re: /\b\d{7}-?\d{2}\.?\d{4}\.?\d\.?\d{2}\.?\d{4}\b/g },
   { cat: 'email', rot: 'EMAIL', re: /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g },
   { cat: 'cnpj', rot: 'CNPJ', re: /\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b|\b\d{8}\/\d{4}-\d{2}\b/g },
-  { cat: 'cnpj', rot: 'CNPJ', re: new RegExp('(\\bCNPJ(?:\\/MF)?\\s*' + _NUM + ')(\\d{14})\\b', 'gi'), grupo: 2 },
+  { cat: 'cnpj', rot: 'CNPJ', re: new RegExp('(' + _INICIO + 'CNPJ(?:\\/MF)?' + _MARCAS + _NUM + ')(\\d{14})\\b', 'gi'), grupo: 2 },
   { cat: 'cpf', rot: 'CPF', re: /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g },
-  { cat: 'cpf', rot: 'CPF', re: new RegExp('(\\bCPF(?:\\/MF)?\\s*' + _NUM + ')(\\d{11}|\\d{9}-\\d{2})\\b', 'gi'), grupo: 2 },
-  { cat: 'rg', rot: 'RG', re: new RegExp('(\\b(?:RG|R\\.G\\.|C\\.I\\.|carteira de identidade|c[ée]dula de identidade)\\s*' + _NUM + '(?:SSP\\/?[A-Z]{2}\\s*)?)(\\d[\\dXx.\\-\\/]{4,14}[\\dXx])', 'gi'), grupo: 2 },
-  { cat: 'cnh', rot: 'CNH', re: new RegExp('(\\b(?:CNH|carteira nacional de habilita[cç][aã]o)\\s*' + _NUM + ')(\\d{9,11})\\b', 'gi'), grupo: 2 },
-  { cat: 'renavam', rot: 'RENAVAM', re: new RegExp('(\\bRENAVAM\\s*' + _NUM + ')(\\d{9,11})\\b', 'gi'), grupo: 2 },
-  { cat: 'placa', rot: 'PLACA', re: new RegExp('(\\bplaca\\s*' + _NUM + ')([A-Za-z]{3}-?\\d[A-Za-z0-9]\\d{2})\\b', 'gi'), grupo: 2 },
+  { cat: 'cpf', rot: 'CPF', re: new RegExp('(' + _INICIO + 'CPF(?:\\/MF)?' + _MARCAS + _NUM + ')(\\d{11}|\\d{9}-\\d{2})\\b', 'gi'), grupo: 2 },
+  { cat: 'rg', rot: 'RG', re: new RegExp('(' + _INICIO + '(?:RG|R\\.G\\.|C\\.I\\.|(?:carteira de |c[ée]dula de |documento de )?identidade)' + _MARCAS + _NUM + '(?:SSP\\/?[A-Z]{2}' + _MARCAS + _NUM + ')?)(\\d[\\dXx.\\-\\/]{4,14}[\\dXx])', 'gi'), grupo: 2 },
+  { cat: 'cnh', rot: 'CNH', re: new RegExp('(' + _INICIO + '(?:CNH|carteira nacional de habilita[cç][aã]o)' + _MARCAS + _NUM + ')(\\d{9,11})\\b', 'gi'), grupo: 2 },
+  { cat: 'renavam', rot: 'RENAVAM', re: new RegExp('(' + _INICIO + 'RENAVAM' + _MARCAS + _NUM + ')(\\d{9,11})\\b', 'gi'), grupo: 2 },
+  { cat: 'placa', rot: 'PLACA', re: new RegExp('(' + _INICIO + 'placa' + _MARCAS + _NUM + ')([A-Za-z]{3}-?\\d[A-Za-z0-9]\\d{2})\\b', 'gi'), grupo: 2 },
   { cat: 'placa', rot: 'PLACA', re: /\b[A-Z]{3}-\d[A-Z0-9]\d{2}\b/g },
   // "OAB/RS 12.345", "OAB: RS012345" (eproc), "OAB 12.345/RS"
-  { cat: 'oab', rot: 'OAB', re: /\bOAB\s*[:\/]?\s*[A-Z]{2}\s*(?:n[º°o.]*\s*)?(?:\d{1,3}(?:\.\d{3})+|\d{2,7})(?:-?[A-Z])?\b|\bOAB\s*:?\s*(?:n[º°o.]*\s*)?(?:\d{1,3}(?:\.\d{3})+|\d{2,7})\s*\/\s*[A-Z]{2}\b/g },
+  { cat: 'oab', rot: 'OAB', re: /\bOAB[\s*_]*[:\/]?[\s*_]*[A-Z]{2}[\s*_]*(?:[:|][\s*_]*)?(?:n[º°o.]*[\s*_]*)?(?:\d{1,3}(?:\.\d{3})+|\d{2,7})(?:-?[A-Z])?\b|\bOAB[\s*_]*:?[\s*_]*(?:n[º°o.]*[\s*_]*)?(?:\d{1,3}(?:\.\d{3})+|\d{2,7})\s*\/\s*[A-Z]{2}\b/g },
   // numeros soltos, sem formatacao e sem a palavra "CPF"/"CNPJ" ao lado: so contam se o digito verificador fechar
   { cat: 'cnpj', rot: 'CNPJ', re: /\b\d{14}\b/g, valida: s => _cnpjValido(s) },
   { cat: 'cpf', rot: 'CPF', re: /\b\d{11}\b/g, valida: s => _cpfValido(s) },
@@ -465,10 +475,56 @@ const _DOC_PADROES = [
   { cat: 'cep', rot: 'CEP', re: /\b\d{2}\.?\d{3}-\d{3}\b/g },
   // sem "R." (abreviacao de Rua): em texto juridico "a r. sentenca de fls. 123" virava endereco
   { cat: 'endereco', rot: 'ENDERECO', re: /\b(?:Rua|Avenida|Av\.|Travessa|Tv\.|Alameda|Estrada|Rodovia|Pra[cç]a|Largo|Beco)\s+[^,\n;]{2,60}?,?\s*(?:n[º°o.]*\s*)?(?:\d{1,5}\b|s\/n[º°o]?)(?:\s*,?\s*(?:ap(?:to|artamento)?\.?|casa|bloco|conj(?:unto)?\.?|cj\.?|sala)\s*[\w\-]{1,6})*/gi },
-  { cat: 'conta', rot: 'CONTA', re: new RegExp('(\\b(?:ag[eê]ncia|ag\\.)\\s*' + _NUM + ')(\\d{3,5}(?:-[\\dXx])?)', 'gi'), grupo: 2 },
-  { cat: 'conta', rot: 'CONTA', re: new RegExp('(\\b(?:conta(?:\\s+corrente|\\s+poupan[cç]a|\\s+banc[aá]ria)?|c\\/c)\\s*' + _NUM + ')(\\d[\\d.\\-]{3,15}[\\dXx])', 'gi'), grupo: 2 },
-  { cat: 'nascimento', rot: 'DATA DE NASCIMENTO', re: /(\b(?:nascid[oa]\s+(?:em|aos)|data de nascimento\s*:?|nasc\.\s*:?)\s*)(\d{1,2}\/\d{1,2}\/\d{2,4})/gi, grupo: 2 }
+  { cat: 'conta', rot: 'CONTA', re: new RegExp('(' + _INICIO + '(?:ag[eê]ncia|ag\\.)' + _MARCAS + _NUM + ')(\\d{3,5}(?:-[\\dXx])?)', 'gi'), grupo: 2 },
+  { cat: 'conta', rot: 'CONTA', re: new RegExp('(' + _INICIO + '(?:conta(?:\\s+corrente|\\s+poupan[cç]a|\\s+banc[aá]ria)?|c\\/c)' + _MARCAS + _NUM + ')(\\d[\\d.\\-]{3,15}[\\dXx])', 'gi'), grupo: 2 },
+  { cat: 'nascimento', rot: 'DATA DE NASCIMENTO', re: new RegExp('(' + _INICIO + '(?:nascid[oa]\\s+(?:em|aos|no\\s+dia)|nascimento|nasc\\.?|D\\.?N\\.?)' + _MARCAS + '[:\\-|]?[\\s*_|]*)(' + _DATA_NASC + ')', 'gi'), grupo: 2 }
 ];
+
+// Numa tabela, o rotulo fica na celula da esquerda ou no alto da coluna, e a celula do valor traz so o numero.
+// Cada regra: rotulo da celula, categoria, rotulo de saida e o valor que se procura dentro da celula vizinha.
+const _DOC_CELULAS = [
+  { rotulo: /\bcpf\b/, cat: 'cpf', rot: 'CPF', re: /(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)/g },
+  { rotulo: /\bcnpj\b/, cat: 'cnpj', rot: 'CNPJ', re: /(?<!\d)\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}(?!\d)/g },
+  { rotulo: /\bnascimento\b|\bnasc\b|^d\.?n\.?$/, cat: 'nascimento', rot: 'DATA DE NASCIMENTO', re: new RegExp('(?<!\\d)(?:' + _DATA_NASC + ')', 'gi') },
+  { rotulo: /\brg\b|\br\.g\.|\bc\.i\.|\bidentidade\b/, cat: 'rg', rot: 'RG', re: /(?<!\d)\d[\dXx.\-\/]{4,14}[\dXx](?!\d)/g, menos: /^(?:\d{1,2}\/\d{1,2}\/\d{2,4}|\d{3}\.\d{3}\.\d{3}-\d{2})$/ },
+  { rotulo: /\bcnh\b|\bhabilitacao\b/, cat: 'cnh', rot: 'CNH', re: /(?<!\d)\d{9,11}(?!\d)/g },
+  { rotulo: /\brenavam\b/, cat: 'renavam', rot: 'RENAVAM', re: /(?<!\d)\d{9,11}(?!\d)/g },
+  { rotulo: /\bplacas?\b/, cat: 'placa', rot: 'PLACA', re: /(?<![A-Za-z])[A-Za-z]{3}[- ]?\d[A-Za-z0-9]\d{2}(?![A-Za-z0-9])/g },
+  // valores em dinheiro ficam: "Valor da conta | R$ 1.500,00"
+  { rotulo: /\bagencia\b|^ag\b|\bconta\b(?! de\b)|\bc\/c\b|\bpoupanca\b/, cat: 'conta', rot: 'CONTA', re: /(?<![\d.,\/]|R\$\s?)\d(?:[\d.\-]{1,15})?[\dXx](?![\d\/]|,\d{2}(?!\d))/g, menos: /^.{1,2}$/ }
+];
+const _limpaCelula = c => _normTxt(String(c || '').replace(/[*_]/g, ' ')).replace(/\s*:$/, '');
+const _ehRotuloCelula = k => k.length > 0 && k.length <= 45 && !/\d{3}/.test(k);
+const _regrasDaCelula = c => { const k = _limpaCelula(c); return _ehRotuloCelula(k) ? _DOC_CELULAS.filter(r => r.rotulo.test(k)) : []; };
+const _pedeNome = c => { const k = _limpaCelula(c).replace(/\(?[ae]s?\)$/, ''); return /^nome(?: (?:completo|civil|social|d[aeo]s? .{2,30}))?$/.test(k) || _ROTULOS_NORM.has(k); };
+// Devolve as regras que valem para a celula [i][j] e se nela se espera um nome
+function _contextoCelula(linhas, i, j) {
+  if (_regrasDaCelula(linhas[i][j]).length && !/\d{3}/.test(linhas[i][j]) || _pedeNome(linhas[i][j])) return { regras: [], nome: false };   // a propria celula e um rotulo
+  let e = j - 1;
+  while (e >= 0 && !String(linhas[i][e] || '').trim()) e--;
+  const esquerda = e >= 0 ? linhas[i][e] : '';
+  const regras = new Set(_regrasDaCelula(esquerda));
+  let nome = _pedeNome(esquerda);
+  if (!regras.size && !nome && !/:\s*\**$/.test(esquerda)) for (let r = i - 1; r >= 0; r--) {
+    const acima = linhas[r][j], doc = _regrasDaCelula(acima), pede = _pedeNome(acima);
+    if (!doc.length && !pede) continue;
+    doc.forEach(x => regras.add(x));
+    // nome so com um cabecalho de verdade (dois rotulos na linha): na ficha "Nome | Fulano" a coluna da esquerda e toda de rotulos
+    nome = pede && linhas[r].filter(c => _pedeNome(c) || _regrasDaCelula(c).length).length >= 2 && !linhas[r].some(c => /\d{3}/.test(c || ''));
+    break;
+  }
+  return { regras: [...regras], nome };
+}
+// Tabela escrita em Markdown dentro de um paragrafo: acha as linhas dela (null se nao houver)
+function _tabelaMd(texto) {
+  const l = String(texto).split('\n');
+  const s = l.findIndex((x, i) => i > 0 && x.includes('|') && /^[\s|:\-]*-{3,}[\s|:\-]*$/.test(x) && l[i - 1].includes('|'));
+  if (s < 0) return null;
+  let fim = s;
+  while (fim + 1 < l.length && l[fim + 1].includes('|')) fim++;
+  const corpo = [s - 1]; for (let i = s + 1; i <= fim; i++) corpo.push(i);
+  return { l, ini: s - 1, fim, corpo, linhas: corpo.map(i => l[i].split(/(?<!\\)\|/)) };
+}
 
 // Rotulos de parte processual que costumam vir antes de um nome
 const _ROTULOS_PARTE = ['autor','autora','autores','réu','reu','ré','réus','requerente','requerido','requerida','exequente','executado','executada',
@@ -479,8 +535,10 @@ const _ROTULOS_PARTE = ['autor','autora','autores','réu','reu','ré','réus','r
 const _ci = w => w.replace(/[a-zà-ÿ]/g, c => '[' + c + c.toUpperCase() + ']');
 const _NOME_PALAVRA = "[A-ZÀ-Ý][A-Za-zÀ-ÿ'’.]+";
 // [ \t] e nao \s: um nome nunca atravessa a quebra entre paragrafos
-const _NOME_MISTO = _NOME_PALAVRA + '(?:[ \\t]+(?:d[aeo]s?|D[AEO]S?|e|E|' + _NOME_PALAVRA + ')){1,7}';
-const _NOME_MAIUSC = "[A-ZÀ-Ý][A-ZÀ-Ý'’.]+(?:[ \\t]+(?:D[AEO]S?|E|[A-ZÀ-Ý][A-ZÀ-Ý'’.]+)){1,7}";
+// "e" e "do" so contam como ligacao se a palavra acabar ali: sem isso, "Eduarda" e "DORNELES" cortavam o nome no meio
+const _LIGA = "(?:d[aeo]s?|D[AEO]S?|e|E)(?![\\p{L}'’.])";
+const _NOME_MISTO = _NOME_PALAVRA + '(?:[ \\t]+(?:' + _LIGA + '|' + _NOME_PALAVRA + ')){1,7}';
+const _NOME_MAIUSC = "[A-ZÀ-Ý][A-ZÀ-Ý'’.]+(?:[ \\t]+(?:(?:D[AEO]S?|E)(?![\\p{L}'’.])|[A-ZÀ-Ý][A-ZÀ-Ý'’.]+)){1,7}";
 // "Autor: Fulano", "Reu - Fulano" e o formato do eproc "como AUTOR, FULANO"
 const _RE_NOME_ROTULO = new RegExp('(?<![\\p{L}])(?:' + _ROTULOS_PARTE.map(_ci).join('|') + ')(?:\\(?[ae]s?\\)?)?[ \\t]*[:\\-–,][ \\t]*(' + _NOME_MISTO + ')', 'gu');
 // Nome seguido do documento: "FULANO DE TAL - CPF: ...", "Empresa ME, CNPJ ...", "Fulano (CPF ...)"
@@ -494,7 +552,7 @@ const _RE_NOME_QUALIF = new RegExp('(?<![\\p{L}.])(' + _NOME_MAIUSC + '),?[ \\t]
 // Qualificacao com nome em letras normais: "Maria da Silva, brasileira" e "Eu, Roberto Prado, brasileiro" (virgula obrigatoria)
 const _RE_NOME_QUALIF_MISTO = new RegExp('(?<![\\p{L}.])(' + _NOME_MISTO + '),[ \\t]+(?:' + _QUALIFICACAO + ')', 'gu');
 // Nome em maiusculas que pode continuar na linha de baixo ("Autor: JOSE CARLOS" / "PEREIRA LIMA - CPF")
-const _NOME_MAIUSC_ML = "[A-ZÀ-Ý][A-ZÀ-Ý'’.]+(?:(?:[ \\t]+|[ \\t]*\\n[ \\t]*)(?:D[AEO]S?|E|[A-ZÀ-Ý][A-ZÀ-Ý'’.]+)){1,7}";
+const _NOME_MAIUSC_ML = "[A-ZÀ-Ý][A-ZÀ-Ý'’.]+(?:(?:[ \\t]+|[ \\t]*\\n[ \\t]*)(?:(?:D[AEO]S?|E)(?![\\p{L}'’.])|[A-ZÀ-Ý][A-ZÀ-Ý'’.]+)){1,7}";
 // Rotulo seguido de nome em maiusculas, com ou sem separador e mesmo com o nome na linha de baixo ("AUTOR" / "JOSE VIEIRA")
 const _RE_NOME_ROTULO_ML = new RegExp('(?<![\\p{L}])(?:' + _ROTULOS_PARTE.map(_ci).join('|') + ')(?:\\(?[ae]s?\\)?)?[ \\t]*[:\\-–,]?[ \\t]*\\n?[ \\t]*(' + _NOME_MAIUSC_ML + ')', 'gu');
 const _RE_NOME_DOC_ML = new RegExp('(?<![\\p{L}.])(' + _NOME_MAIUSC_ML + ')[ \\t]*[-–,(][ \\t]*(?:[iI]nscrit[oaOA] [nN][oO] |[pP]ortador[aA]? [dD][oaOA] )?(?:CPF|CNPJ|RG)\\b', 'gu');
@@ -502,6 +560,9 @@ const _RE_NOME_DOC_ML = new RegExp('(?<![\\p{L}.])(' + _NOME_MAIUSC_ML + ')[ \\t
 const _ANTES_DO_NOME = new Set(['eu','o','a','os','as','sr','sra','srs','sras','dr','dra','drs','senhor','senhora','sendo','que','requer','requerem','vem','vêm',
   'conforme','segundo','assim','para','com','pelo','pela','ao','aos','e','da','de','do','das','dos','declaro','declara','outorgante','eis']);
 // Palavras que indicam orgao publico ou termo processual, nao pessoa
+// Rotulos que podem vir grudados depois do nome ("Fulano de Tal CPF 000", "Fulana de Tal Estado Civil: ...")
+const _DEPOIS_DO_NOME = new Set('cpf cnpj rg cnh oab cep data nascimento nasc nascido nascida endereco telefone tel fone celular email e-mail profissao nacionalidade naturalidade filiacao inscrito inscrita portador portadora residente renavam placa agencia'.split(' '));
+const _ABREVIATURA = /^(?:[a-z]|jr|sr|sra|dr|dra|cia|ind|com|sta|sto|ltda|prof|eng|filho|neto)$/;
 const _NAO_E_NOME = /\b(juiz|juiza|juizo|vara|tribunal|comarca|poder|ministerio|defensoria|justica|estado|uniao|municipio|fazenda|cartorio|processo|acao|codigo|lei|artigo|excelentissimo|senhor|senhora|doutor|meritissimo)\b/;
 
 // Devolve Map(nome normalizado -> { nome, origem, completo? }). Um nome que atravessa a quebra de linha
@@ -513,7 +574,9 @@ function _docNomesDetectados(texto, incluirAdvogados) {
   const ajusta = palavras => {
     // tira o que veio grudado antes do nome ("RÉU FULANO...", "Eu Roberto...") e corta no primeiro rotulo depois ("Joao Silva Reu: ...")
     while (palavras.length && (_ROTULOS_NORM.has(limpaPalavra(palavras[0])) || _ANTES_DO_NOME.has(limpaPalavra(palavras[0])))) palavras = palavras.slice(1);
-    const corte = palavras.findIndex((w, i) => i > 0 && _ROTULOS_NORM.has(limpaPalavra(w)));
+    const corte = palavras.findIndex((w, i) => i > 0 && (_ROTULOS_NORM.has(limpaPalavra(w)) || _DEPOIS_DO_NOME.has(limpaPalavra(w))
+      || limpaPalavra(w) === 'estado' && limpaPalavra(palavras[i + 1] || '') === 'civil'
+      || /\p{L}\.$/u.test(palavras[i - 1]) && !/\..*\./.test(palavras[i - 1]) && !_ABREVIATURA.test(limpaPalavra(palavras[i - 1]))));   // "Fulano de Tal. Alega...": o nome acabou no ponto
     return (corte > 0 ? palavras.slice(0, corte) : palavras).join(' ').replace(/(\s+(?:d[aeo]s?|e))+$/i, '').replace(/[.,;]+$/, '').trim();
   };
   const valido = (n, minPalavras) => {
@@ -564,7 +627,7 @@ const _DOC_PALAVRAS_COMUNS = new Set(('justica estadual federal tribunal estado 
   + 'cite citem publique registre detran transito multa infracao veiculo placa renavam cnh sao santo santa').split(' '));
 function _docCandidatosNome(texto) {
   const achados = new Map();
-  const re = /(?<![\p{L}\[])([A-ZÀ-Ý][\p{L}'’]+(?:[ \t]+(?:d[aeo]s?|D[AEO]S?|e|E|[A-ZÀ-Ý][\p{L}'’]+)){1,6})/gu;
+  const re = /(?<![\p{L}\[])([A-ZÀ-Ý][\p{L}'’]+(?:[ \t]+(?:(?:d[aeo]s?|D[AEO]S?|e|E)(?![\p{L}'’])|[A-ZÀ-Ý][\p{L}'’]+)){1,6})/gu;
   for (const m of String(texto).matchAll(re)) {
     const nome = m[1].replace(/(\s+(?:d[aeo]s?|e))+$/i, '').trim();
     const palavras = nome.split(/\s+/).filter(w => !/^(d[aeo]s?|e)$/i.test(w));
@@ -605,6 +668,8 @@ function _docCriarAnonimizador(cfg, textoCompleto) {
     conta(rot);
     return r;
   };
+  // marcas de negrito engolidas junto com o valor voltam depois do rotulo, para o Markdown continuar fechado
+  const marcasSoltas = m => { const x = m.match(/\*+/g) || []; return x.length % 2 ? x[x.length - 1] : ''; };
   const fixos = (cfg.fixos || []).filter(f => f.valor && String(f.valor).trim().length >= 4 && cfg.cats.has(f.cat))
     .map(f => ({ ...f, valor: String(f.valor).trim(),
       re: new RegExp(String(f.valor).trim().replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&').replace(/\s+/g, '\\s+'), 'gi') }));
@@ -618,7 +683,7 @@ function _docCriarAnonimizador(cfg, textoCompleto) {
       + '(?![\\p{L}\\p{N}])(?![ \\t]+(?:d[aeo]s?[ \\t]+)?[A-ZÀ-Ý])', 'gu') }));
   let nomes = [];
   if (cfg.cats.has('nomes')) {
-    const textoNorm = _normTxt(textoCompleto);
+    const textoNorm = _normTxt(String(textoCompleto).replace(/\*/g, ''));   // sem as marcas: "**MARIA** DA SILVA" tambem conta como presente
     // a deteccao le o texto sem as marcas de negrito/italico, senao "**MARIA** DA SILVA" vira so "DA SILVA"
     const todos = _docNomesDetectados(String(textoCompleto).replace(/\*{1,2}/g, ''), cfg.cats.has('oab'));
     const incluir = (n, origem) => { const k = _normTxt(n); if (k.length >= 3 && !todos.has(k)) todos.set(k, { nome: n.trim(), origem }); };
@@ -637,7 +702,7 @@ function _docCriarAnonimizador(cfg, textoCompleto) {
       s = s.replace(p.re, (m, g1, g2) => {
         const valor = p.grupo ? g2 : m;
         if (p.valida && !p.valida(valor)) return m;
-        return p.grupo ? g1 + rotular(p.rot, valor) : rotular(p.rot, valor);
+        return p.grupo ? g1 + rotular(p.rot, valor) : rotular(p.rot, valor.replace(/\*/g, '').trim()) + marcasSoltas(m);
       });
     }
     // pedaco de nome partido em duas linhas recebe o rotulo do nome completo; as marcas de negrito
@@ -646,14 +711,20 @@ function _docCriarAnonimizador(cfg, textoCompleto) {
       n.vezes++;
       const r = rotular('NOME', n.completo || n.nome);
       if (!n.rotulo) n.rotulo = r;
-      return r + '*'.repeat((m.match(/\*/g) || []).length);
+      return r + marcasSoltas(m);
     });
     // primeiro nome sozinho ("Carla informou...") de pessoas conhecidas: recebe o rotulo do nome completo
     if (cfg.cats.has('nomes')) for (const pn of primeiros) s = s.replace(pn.re, () => rotular('NOME', pn.completo));
     return s;
   };
+  // valor de uma celula cujo rotulo esta em outra celula; os rotulos ja postos ("[RG 1]") nao sao mexidos
+  const celula = (c, regras) => {
+    if (!c) return c;
+    for (const g of regras) if (cfg.cats.has(g.cat)) c = c.split(/(\[[^\]]*\])/).map((p, i) => i % 2 ? p : p.replace(g.re, v => g.menos && g.menos.test(v) ? v : rotular(g.rot, v))).join('');
+    return aplicar(c);
+  };
   return {
-    aplicar,
+    aplicar, celula,
     chave: () => ({ ...itens }),
     relatorio: () => ({ contagem, nomes: nomes.filter(n => n.vezes).map(n => ({ nome: n.nome, rotulo: n.rotulo, origem: n.origem, vezes: n.vezes })) })
   };
@@ -666,11 +737,28 @@ function _docAnonimizarNomeArquivo(base, anon) {
     .split(/\s+/).map(w => pedacos.has(_normTxt(w)) ? 'X' : w).join('_').replace(/(_X)+/g, '_X');
 }
 
+// Texto corrido para a busca de nomes. Na celula em que se espera um nome, o rotulo vai junto ("Nome: Fulana...")
 function _docTextosDosBlocos(blocos) {
-  return blocos.map(b => b.tipo === 'tabela' ? b.linhas.flat().join(' \n') : (b.texto || '')).join('\n');
+  const comNome = linhas => linhas.map((l, i) => l.map((c, j) => c && _contextoCelula(linhas, i, j).nome ? 'Nome: ' + c.trim() : (c || '')));
+  return blocos.map(b => {
+    if (b.tipo === 'tabela') return comNome(b.linhas).flat().join(' \n');
+    const t = b.tipo === 'md' && _tabelaMd(b.texto);
+    return t ? b.texto + '\n' + comNome(t.linhas).flat().filter(c => c.startsWith('Nome: ')).join(' \n') : (b.texto || '');
+  }).join('\n');
+}
+function _docAnonimizarMd(texto, anon) {
+  const t = _tabelaMd(texto);
+  if (!t) return anon.aplicar(texto);
+  const linhas = [...t.l];
+  t.corpo.forEach((n, i) => {
+    linhas[n] = t.linhas[i].map((c, j) => { const x = c.trim(); return x ? c.replace(x, () => anon.celula(x, _contextoCelula(t.linhas, i, j).regras)) : c; }).join('|');
+  });
+  const antes = t.l.slice(0, t.ini).join('\n'), depois = t.l.slice(t.fim + 1).join('\n');
+  return [...(t.ini ? [anon.aplicar(antes)] : []), linhas.slice(t.ini, t.fim + 1).join('\n'), ...(t.fim + 1 < t.l.length ? [_docAnonimizarMd(depois, anon)] : [])].join('\n');
 }
 function _docAnonimizarBlocos(blocos, anon) {
-  return blocos.map(b => b.tipo === 'tabela' ? { ...b, linhas: b.linhas.map(l => l.map(anon.aplicar)) } : (b.texto ? { ...b, texto: anon.aplicar(b.texto) } : b));
+  return blocos.map(b => b.tipo === 'tabela' ? { ...b, linhas: b.linhas.map((l, i) => l.map((c, j) => anon.celula(c, _contextoCelula(b.linhas, i, j).regras))) }
+    : b.tipo === 'md' ? { ...b, texto: _docAnonimizarMd(b.texto, anon) } : (b.texto ? { ...b, texto: anon.aplicar(b.texto) } : b));
 }
 
 
