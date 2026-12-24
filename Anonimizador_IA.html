@@ -217,6 +217,7 @@ async function _docLerPdf(arquivo, progresso) {
     pg.cleanup();
     if (n % 5 === 0) await _docPausa();
   }
+  _docPdfTabelas(paginas);
   const removidas = _docPdfRemoverCabecalhos(paginas);
   const semTexto = paginas.filter(p => !p.linhas.length).length;
   doc.destroy();
@@ -233,14 +234,190 @@ function _docPdfLinhas(items) {
     if (Math.abs(it.transform[1]) > 0.1 || Math.abs(it.transform[2]) > 0.1) continue;
     if (it.str === '') { if (it.hasEOL) atual = null; continue; }
     const x = it.transform[4], y = it.transform[5], h = Math.abs(it.transform[3]) || it.height || 10;
-    if (!atual || Math.abs(atual.y - y) > h * 0.6) { atual = { y, h, texto: '' }; linhas.push(atual); fimAnterior = null; }
+    if (!atual || Math.abs(atual.y - y) > h * 0.6) { atual = { y, h, texto: '', segs: [] }; linhas.push(atual); fimAnterior = null; }
+    // pedacos separados por um vao: possiveis celulas de tabela
+    if (it.str.trim()) {
+      const seg = atual.segs[atual.segs.length - 1], x1 = x + (it.width || 0);
+      if (!seg || x - seg.x1 > h * 0.2 || x < seg.x0) atual.segs.push({ x0: x, x1, y, texto: it.str }); else { seg.texto += (x - seg.x1 > h * 0.15 ? ' ' : '') + it.str; seg.x1 = Math.max(seg.x1, x1); }
+    }
     if (fimAnterior !== null && x - fimAnterior > h * 0.15 && !atual.texto.endsWith(' ') && !it.str.startsWith(' ')) atual.texto += ' ';
     atual.texto += it.str;
     atual.h = Math.max(atual.h, h);
     fimAnterior = x + (it.width || 0);
     if (it.hasEOL) atual = null;
   }
-  return linhas.map(l => ({ y: l.y, h: l.h, texto: l.texto.replace(/\s+/g, ' ').trim() })).filter(l => l.texto);
+  return linhas.map(l => ({ y: l.y, h: l.h, segs: _pdfSegs(l.segs), texto: l.texto.replace(/\s+/g, ' ').trim() })).filter(l => l.texto);
+}
+
+// ---------- Tabelas no PDF ----------
+// O PDF nao guarda a tabela, so a posicao de cada texto. Sem as colunas, "RG" no alto e o numero embaixo ficavam sem ligacao
+// e o dado continuava visivel. A tabela so e remontada quando ha um rotulo conhecido (nome, RG, nascimento...) no alto ou a
+// esquerda e as linhas seguintes respeitam as mesmas colunas. Texto corrido, listas e paginas em duas colunas nao mudam.
+const _pdfRotulo = t => _regrasDaCelula(t).length > 0 || _pedeNome(t);
+const _pdfRotuloForte = _pdfRotulo;
+const _pdfSegs = segs => segs.map(s => ({ ...s, texto: s.texto.replace(/\s+/g, ' ').trim() }));
+const _pdfPareceRotulo = t => t.length <= 45 && /\p{L}/u.test(t) && !/\d{3}|[:;]$|(?:\S+\s+){3,}\S+\.$/.test(t);
+const _pdfCruza = (s, c) => s.x0 < c.x1 - 1 && s.x1 > c.x0 + 1;
+// Colunas: faixas horizontais que nenhum texto atravessa
+function _pdfColunas(segs) {
+  const cols = [];
+  [...segs].sort((a, b) => a.x0 - b.x0).forEach(s => {
+    const u = cols[cols.length - 1];
+    if (u && s.x0 < u.x1 - 1) u.x1 = Math.max(u.x1, s.x1); else cols.push({ x0: s.x0, x1: s.x1 });
+  });
+  return cols;
+}
+// Junta os pedacos de uma celula que ocupa mais de uma linha
+function _pdfTextoCelula(frags, col, h) {
+  return frags.reduce((t, s, i) => {
+    if (!i) return s.texto;
+    if (Math.abs(frags[i - 1].y - s.y) <= h * 0.35) return t + ' ' + s.texto;
+    if (/\p{L}-$/u.test(t) && /^\p{Ll}/u.test(s.texto)) return t.slice(0, -1) + s.texto;
+    if (/[\p{L}\d][-\/]$|\d\.$/u.test(t) && /^[\p{Lu}\d]/u.test(s.texto)) return t + s.texto;            // "LLL-" / "NLNN"
+    // coluna estreita: palavra do rotulo ("Nasciment" / "o") ou numero partido no meio
+    if (_pdfRotulo(t + s.texto) && !_pdfRotulo(t + ' ' + s.texto)) return t + s.texto;
+    if (/^\d+$/.test(t) && /^\d+$/.test(s.texto) && s.texto.length < t.length && t.length + s.texto.length <= 14 && frags[0].x1 - frags[0].x0 >= (col.x1 - col.x0) * 0.8) return t + s.texto;
+    return t + ' ' + s.texto;
+  }, '');
+}
+// Distribui os textos em linhas da tabela. Uns programas gravam celula por celula (a altura volta a subir); outros, linha por linha.
+function _pdfMontar(segs, cols, h, continuacao, porAltura) {
+  const rows = [];
+  let r = null, ult = null;
+  for (const s of segs) {
+    const c = cols.findIndex(k => _pdfCruza(s, k) || s.x0 >= k.x0 - 1 && s.x1 <= k.x1 + 1);
+    // linha a linha: "Testada" sozinha embaixo de "Inventina Dora | 000" e o fim daquela celula, nao o comeco da pessoa seguinte
+    const p = rows[rows.length - 2];
+    const deCima = p && (rows.length > 2 || continuacao) && r.cel.size === 1 && p.y1 - r.y0 <= h * 1.45 && p.segs.filter(t => Math.abs(t.y - p.y0) <= h * 0.35).length > 1
+      && segs.some(t => t !== s && (t.l === s.l || porAltura) && Math.abs(t.y - s.y) <= h * 0.35);
+    const mesma = r && (r.segs.some(t => Math.abs(t.y - s.y) <= h * 0.35)
+      || c > ult.c && s.y > r.y1 - h * 0.35
+      || c === ult.c && ult.y > s.y && ult.y - s.y <= h * 1.45 && !deCima && !(c === 0 && (rows.length > 1 || continuacao) && _pdfRotulo(s.texto)));
+    if (!mesma) { r = { cel: new Map(), segs: [], y0: s.y, y1: s.y }; rows.push(r); }
+    if (!r.cel.has(c)) r.cel.set(c, []);
+    r.cel.get(c).push(s); r.segs.push(s);
+    r.y0 = Math.max(r.y0, s.y); r.y1 = Math.min(r.y1, s.y);
+    ult = { c, y: s.y };
+  }
+  // sobra de uma celula gravada na linha de baixo: volta para a linha a que pertence
+  const passos = rows.slice(1).map((x, i) => x.cel.has(0) && x.cel.size >= Math.max(2, cols.length * 0.7) ? rows[i].y1 - x.y0 : 0).filter(g => g > 0).sort((a, b) => a - b);
+  const passo = passos.length ? passos[Math.floor(passos.length / 2)] : 0;
+  for (let i = 1; i < rows.length; i++) {
+    const a = rows[i - 1], b = rows[i], vao = a.y1 - b.y0, textos = b.segs.map(s => s.texto);
+    if (vao > h * 1.45 || b.cel.size >= a.cel.size && !(passo && vao < passo - h * 0.15) || ![...b.cel.keys()].every(k => a.cel.has(k))) continue;
+    const rotuloPartido = i === 1 && !continuacao && !b.cel.has(0) && textos.every(_pdfPareceRotulo);
+    const sobra = b.cel.size === 1 && a.cel.size >= 2 && textos.join(' ').split(' ').length <= 6 && !/[.:;]$/.test(textos.join(' ')) && !textos.some(_pdfRotulo);
+    if (!rotuloPartido && !sobra && !(passo && vao < passo - h * 0.15)) continue;
+    b.cel.forEach((f, k) => a.cel.get(k).push(...f));
+    a.segs.push(...b.segs); a.y1 = b.y1;
+    rows.splice(i--, 1);
+  }
+  return rows;
+}
+const _pdfPorAltura = (segs, h) => {
+  const niveis = [];
+  [...segs].sort((a, b) => b.y - a.y).forEach(s => { const n = niveis[niveis.length - 1]; if (n && n[0].y - s.y <= h * 0.35) n.push(s); else niveis.push([s]); });
+  return niveis.flatMap(n => n.sort((a, b) => a.x0 - b.x0));
+};
+// Tenta ler uma tabela a partir da linha i. "antes" e a tabela que vinha sendo lida (continua na outra pagina ou depois de uma interrupcao).
+function _pdfTabelaEm(linhas, i, antes) {
+  const l0 = linhas[i], h = l0.h;
+  if (!l0.segs || !l0.segs.length) return null;
+  const topo = [...l0.segs], y0 = topo[0].y;
+  if (!antes && !_pdfPareceRotulo(topo[0].texto)) return null;
+  let longe = false;
+  for (let k = i + 1; k < linhas.length; k++) {
+    const l = linhas[k];
+    if (!l.segs || l.y > y0 + h * 0.6 || l.y < y0 - h * 8 && l.segs.length > 1) break;   // coluna por coluna: o titulo da proxima vem so depois da coluna inteira
+    l.segs.forEach(s => { if (Math.abs(s.y - y0) <= h * 0.35 && s.x0 > topo[topo.length - 1].x1) { topo.push(s); longe = longe || linhas[k - 1].y < y0 - h * 3.5; } });
+  }
+  if (topo.length < 2) return null;
+  const rotulos = topo.filter(s => _pdfRotulo(s.texto)).length;
+  if (longe && topo.filter(s => _pdfRotuloForte(s.texto)).length < 2) return null;   // pagina em duas colunas
+  const vaos = topo.slice(1).map((s, k) => s.x0 - topo[k].x1);
+  const cabecalho = rotulos > 0 && topo.every(s => _pdfPareceRotulo(s.texto));
+  const ficha = _pdfRotulo(topo[0].texto) && !/:$/.test(topo[0].texto);
+  if (cabecalho || ficha) antes = null;
+  else if (!antes) return null;
+  let cols = _pdfColunas(antes ? [...antes.cols, ...topo] : topo);
+  if (antes) {
+    const alinhados = topo.filter(s => antes.cols.some(c => Math.min(Math.abs(s.x0 - c.x0), Math.abs(s.x1 - c.x1), Math.abs(s.x0 + s.x1 - c.x0 - c.x1) / 2) <= h * 0.5));
+    if (cols.length !== antes.cols.length || alinhados.length < 2 || topo.some(s => antes.cols.filter(c => _pdfCruza(s, c)).length > 1)) return null;
+  }
+  let segs = l0.segs.map(s => ({ ...s, l: i })), base = l0.y;
+  for (let k = i + 1; k < linhas.length; k++) {
+    const l = linhas[k];
+    if (!l.segs || l.y > y0 + h * 0.6 || base - l.y > h * 3.5) break;
+    if (l.segs.some(s => cols.filter(c => _pdfCruza(s, c)).length > 1)) break;   // texto que atravessa as colunas: a tabela acabou
+    cols = _pdfColunas([...cols, ...l.segs]);
+    base = Math.min(base, l.y);
+    segs.push(...l.segs.map(s => ({ ...s, l: k })));
+  }
+  const montar = porAltura => {
+    let ss = segs, cs, rows;
+    for (;;) {
+      cs = _pdfColunas(antes ? [...antes.cols, ...ss] : ss);
+      rows = _pdfMontar(porAltura ? _pdfPorAltura(ss, h) : ss, cs, h, !!antes, porAltura);
+      // linhas do fim com um texto so ja sao o paragrafo seguinte
+      const fica = rows.slice(0, rows.length - 1).reduce((m, r) => Math.max(m, ...r.segs.map(s => s.l)), -1);
+      if (rows.length < 2 || rows[rows.length - 1].cel.size > 1 || rows[rows.length - 1].segs.some(s => s.l <= fica)) break;
+      ss = ss.filter(s => s.l <= fica);
+    }
+    const cheias = rows.filter(r => r.cel.size >= 2).length;
+    if (porAltura && cheias < rows.length / 2) return null;
+    if (cs.length < 2 || (antes ? cheias < 1 || cs.length !== antes.cols.length
+      : cabecalho ? cheias < 2 || rotulos < 2 && cheias < 3 && Math.min(...vaos) < h * 0.6
+      : cheias < 2 && vaos[0] < h * 0.9)) return null;
+    cols = cs;
+    return { rows, fim: Math.max(...ss.map(s => s.l)) };
+  };
+  // PDF gravado coluna por coluna: passa uma vez por cada coluna, com varias alturas, e nao volta
+  const ordem = segs.map(s => cols.findIndex(c => _pdfCruza(s, c))), volta = ordem.findIndex((c, k) => k > 0 && c < ordem[k - 1]);
+  const porColuna = ordem.lastIndexOf(0, volta < 0 ? ordem.length : volta - 1) > 0 && new Set(volta < 0 ? [] : ordem.slice(volta)).size < 2;
+  const m = montar(porColuna);
+  if (!m) return null;
+  const { rows, fim } = m;
+  const tabela = rows.map(r => cols.map((c, k) => r.cel.has(k) ? _pdfTextoCelula(r.cel.get(k), c, h) : ''));
+  const cab = antes ? antes.cab : cabecalho ? tabela[0] : null;
+  return { fim, cols, cab, tabela: antes && cab ? [cab, ...tabela] : tabela };
+}
+// Linha da tabela partida entre duas paginas: o fim da celula ("...da Silva") abre a pagina seguinte e volta para a linha dele
+function _pdfRestoDeLinha(linhas, i, antes) {
+  let n = 0;
+  while (n < 4 && i + n < linhas.length && !_pdfTabelaEm(linhas, i + n, antes)) n++;
+  if (!n || n === 4 || i + n >= linhas.length) return 0;
+  const frags = linhas.slice(i, i + n), h = frags[0].h, ultima = antes.bloco.tabela[antes.bloco.tabela.length - 1], novos = [...ultima];
+  for (let k = 0; k < n; k++) {
+    const l = frags[k], vao = l.y - linhas[i + k + 1].y;
+    if (!l.segs || vao <= 0 || vao > h * 1.6) return 0;
+    for (const s of l.segs) {
+      const c = antes.cols.findIndex(x => _pdfCruza(s, x));
+      if (c < 0 || !ultima[c] || antes.cols.filter(x => _pdfCruza(s, x)).length > 1 || s.texto.split(' ').length > 6) return 0;
+      novos[c] += (/[\p{L}\d]-$/u.test(novos[c]) ? '' : ' ') + s.texto;
+    }
+  }
+  novos.forEach((x, c) => { ultima[c] = x; });
+  antes.bloco.texto += '\n' + frags.map(l => l.texto).join('\n');
+  return n;
+}
+function _docPdfTabelas(paginas) {
+  let antes = null, folga = 0;   // folga: quantas linhas ainda podem separar a tabela da sua continuacao
+  paginas.forEach(p => {
+    const novas = [];
+    for (let i = 0; i < p.linhas.length; i++) {
+      const t = _pdfTabelaEm(p.linhas, i, folga > 0 ? antes : null);
+      const resto = !t && folga > 0 && antes && antes.pagina !== p ? _pdfRestoDeLinha(p.linhas, i, antes) : 0;
+      if (resto) { i += resto - 1; continue; }
+      if (!t) { novas.push(p.linhas[i]); folga--; continue; }
+      const usadas = p.linhas.slice(i, t.fim + 1);
+      const bloco = { y: usadas[0].y, h: usadas[0].h, texto: usadas.map(l => l.texto).join('\n'), tabela: t.tabela };
+      novas.push(bloco);
+      antes = t.cab ? { cols: t.cols, cab: t.cab, bloco, pagina: p } : null;
+      folga = 6;
+      i = t.fim;
+    }
+    p.linhas = novas;
+  });
 }
 
 // Remove cabecalhos e rodapes que se repetem na maioria das paginas
@@ -258,7 +435,7 @@ function _docPdfRemoverCabecalhos(paginas) {
     const total = p.linhas.length;
     p.linhas = p.linhas.filter((l, i) => {
       const borda = i < 3 || i >= total - 3;
-      if (borda && repetidas.has(norm(l.texto))) { removidas++; return false; }
+      if (borda && repetidas.has(norm(l.texto)) && !(l.tabela && l.texto.split('\n').length > 3)) { removidas++; return false; }
       return true;
     });
   });
@@ -267,19 +444,21 @@ function _docPdfRemoverCabecalhos(paginas) {
 
 // Transforma as linhas em titulos, paragrafos e itens de lista
 function _docPdfBlocos(paginas) {
-  const alturas = paginas.flatMap(p => p.linhas.map(l => l.h)).sort((a, b) => a - b);
+  const alturas = paginas.flatMap(p => p.linhas.filter(l => !l.tabela).map(l => l.h)).sort((a, b) => a - b);
   const hBase = alturas.length ? alturas[Math.floor(alturas.length / 2)] : 10;
   const blocos = [];
   paginas.forEach((p, idx) => {
     if (paginas.length > 1) blocos.push({ tipo: 'pagina', n: idx + 1 });
     if (!p.linhas.length) { blocos.push({ tipo: 'sem-texto', n: idx + 1 }); return; }
-    const maxLen = Math.max(...p.linhas.map(l => l.texto.length));
+    const corridas = p.linhas.filter(l => !l.tabela);
+    const maxLen = Math.max(0, ...corridas.map(l => l.texto.length));
     // espacamento normal entre linhas desta pagina (mediana); um salto bem maior separa paragrafos
-    const gaps = p.linhas.slice(1).map((l, k) => p.linhas[k].y - l.y).filter(g => g > 0).sort((a, b) => a - b);
+    const gaps = corridas.slice(1).map((l, k) => corridas[k].y - l.y).filter(g => g > 0).sort((a, b) => a - b);
     const gapBase = gaps.length ? gaps[Math.floor(gaps.length / 2)] : hBase * 1.5;
     let par = null, prev = null;
     const fechar = () => { if (par) { blocos.push(par); par = null; } };
     for (const l of p.linhas) {
+      if (l.tabela) { fechar(); blocos.push({ tipo: 'tabela', linhas: l.tabela, bruto: l.texto }); prev = null; continue; }
       const t = l.texto;
       const letras = t.replace(/[^A-Za-zÀ-ÿ]/g, '');
       const caixaAlta = letras.length >= 4 && letras === letras.toUpperCase() && t.length <= 90;
@@ -485,13 +664,14 @@ const _DOC_PADROES = [
 const _DOC_CELULAS = [
   { rotulo: /\bcpf\b/, cat: 'cpf', rot: 'CPF', re: /(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)/g },
   { rotulo: /\bcnpj\b/, cat: 'cnpj', rot: 'CNPJ', re: /(?<!\d)\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}(?!\d)/g },
-  { rotulo: /\bnascimento\b|\bnasc\b|^d\.?n\.?$/, cat: 'nascimento', rot: 'DATA DE NASCIMENTO', re: new RegExp('(?<!\\d)(?:' + _DATA_NASC + ')', 'gi') },
+  { rotulo: /\bnascimento\b|\bnascid[oa]\b|\bnasc\b|^d\.?n\.?$/, cat: 'nascimento', rot: 'DATA DE NASCIMENTO', re: new RegExp('(?<!\\d)(?:' + _DATA_NASC + ')', 'gi') },
   { rotulo: /\brg\b|\br\.g\.|\bc\.i\.|\bidentidade\b/, cat: 'rg', rot: 'RG', re: /(?<!\d)\d[\dXx.\-\/]{4,14}[\dXx](?!\d)/g, menos: /^(?:\d{1,2}\/\d{1,2}\/\d{2,4}|\d{3}\.\d{3}\.\d{3}-\d{2})$/ },
   { rotulo: /\bcnh\b|\bhabilitacao\b/, cat: 'cnh', rot: 'CNH', re: /(?<!\d)\d{9,11}(?!\d)/g },
   { rotulo: /\brenavam\b/, cat: 'renavam', rot: 'RENAVAM', re: /(?<!\d)\d{9,11}(?!\d)/g },
   { rotulo: /\bplacas?\b/, cat: 'placa', rot: 'PLACA', re: /(?<![A-Za-z])[A-Za-z]{3}[- ]?\d[A-Za-z0-9]\d{2}(?![A-Za-z0-9])/g },
   // valores em dinheiro ficam: "Valor da conta | R$ 1.500,00"
-  { rotulo: /\bagencia\b|^ag\b|\bconta\b(?! de\b)|\bc\/c\b|\bpoupanca\b/, cat: 'conta', rot: 'CONTA', re: /(?<![\d.,\/]|R\$\s?)\d(?:[\d.\-]{1,15})?[\dXx](?![\d\/]|,\d{2}(?!\d))/g, menos: /^.{1,2}$/ }
+  { rotulo: /\bagencia\b|^ag\b|\bconta\b(?! de\b)|\bc\/c\b|\bpoupanca\b/, cat: 'conta', rot: 'CONTA', re: /(?<![\d.,\/]|R\$\s?)\d(?:[\d.\-]{1,15})?[\dXx](?![\d\/]|,\d{2}(?!\d))/g, menos: /^.{1,2}$/ },
+  { rotulo: /\boab\b/, cat: 'oab', rot: 'OAB', re: /(?<![\p{L}\d.\/])(?:[A-Z]{2}[ .\-]?)?\d{1,3}\.?\d{3}(?:-?[A-Z])?(?:\s*\/\s*[A-Z]{2})?(?![\p{L}\d\/])/gu }
 ];
 const _limpaCelula = c => _normTxt(String(c || '').replace(/[*_]/g, ' ')).replace(/\s*:$/, '');
 const _ehRotuloCelula = k => k.length > 0 && k.length <= 45 && !/\d{3}/.test(k);
@@ -741,7 +921,7 @@ function _docAnonimizarNomeArquivo(base, anon) {
 function _docTextosDosBlocos(blocos) {
   const comNome = linhas => linhas.map((l, i) => l.map((c, j) => c && _contextoCelula(linhas, i, j).nome ? 'Nome: ' + c.trim() : (c || '')));
   return blocos.map(b => {
-    if (b.tipo === 'tabela') return comNome(b.linhas).flat().join(' \n');
+    if (b.tipo === 'tabela') return comNome(b.linhas).flat().join(' \n') + (b.bruto ? '\n' + b.bruto : '');   // bruto: as linhas do PDF como estavam, para a busca de nomes
     const t = b.tipo === 'md' && _tabelaMd(b.texto);
     return t ? b.texto + '\n' + comNome(t.linhas).flat().filter(c => c.startsWith('Nome: ')).join(' \n') : (b.texto || '');
   }).join('\n');
@@ -757,7 +937,7 @@ function _docAnonimizarMd(texto, anon) {
   return [...(t.ini ? [anon.aplicar(antes)] : []), linhas.slice(t.ini, t.fim + 1).join('\n'), ...(t.fim + 1 < t.l.length ? [_docAnonimizarMd(depois, anon)] : [])].join('\n');
 }
 function _docAnonimizarBlocos(blocos, anon) {
-  return blocos.map(b => b.tipo === 'tabela' ? { ...b, linhas: b.linhas.map((l, i) => l.map((c, j) => anon.celula(c, _contextoCelula(b.linhas, i, j).regras))) }
+  return blocos.map(b => b.tipo === 'tabela' ? { ...b, bruto: undefined, linhas: b.linhas.map((l, i) => l.map((c, j) => anon.celula(c, _contextoCelula(b.linhas, i, j).regras))) }
     : b.tipo === 'md' ? { ...b, texto: _docAnonimizarMd(b.texto, anon) } : (b.texto ? { ...b, texto: anon.aplicar(b.texto) } : b));
 }
 
