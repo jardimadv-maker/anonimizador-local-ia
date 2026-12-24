@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "Se você usar este programa, cite-o como indicado abaixo."
+type: software
+title: "Anonimizador Local com IA"
+version: "1.2.1"
+date-released: "2026-12-24"
+doi: 10.5281/zenodo.25608352
+license: Apache-2.0
+repository-code: "https://github.com/jardimadv-maker/anonimizador-local-ia"
+authors:
+  - family-names: "Jardim"
+    given-names: "Daniel Fleischer"
+    orcid: "https://orcid.org/0009-0004-8222-5306"
+abstract: >-
+  Ferramenta de código aberto que converte processos e documentos jurídicos
+  (PDF, Word, HTML, TXT e MD) em Markdown e substitui os dados pessoais por
+  rótulos, no próprio computador, com IA local opcional.
+keywords:
+  - anonimização
+  - pseudonimização
+  - LGPD
+  - proteção de dados
+  - sigilo profissional
+  - advocacia
+  - Markdown
+  - IA local
