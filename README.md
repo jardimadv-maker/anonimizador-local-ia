@@ -170,6 +170,7 @@ Daniel Fleischer Jardim, advogado (OAB/RS 55.402), Porto Alegre.
 
 - ORCID: [0009-0004-8222-5306](https://orcid.org/0009-0004-8222-5306)
 - LinkedIn: [daniel-fleischer-jardim-426604314](https://www.linkedin.com/in/daniel-fleischer-jardim-426604314/)
+- Página do autor: [jardimadv-maker.github.io](https://jardimadv-maker.github.io/)
 
 ## Licença e créditos
 
