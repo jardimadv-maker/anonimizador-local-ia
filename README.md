@@ -160,6 +160,17 @@ JARDIM, Daniel Fleischer. **Anonimizador Local com IA**. Versão 1.2.3. Zenodo, 
 
 O botão *Cite this repository*, na página do projeto no GitHub, traz a citação em outros formatos.
 
+Texto de apresentação: JARDIM, Daniel Fleischer. **Do PDF ao Markdown**: um conversor e anonimizador local para a advocacia. Zenodo, 2026. Preprint. DOI: [10.5281/zenodo.25609283](https://doi.org/10.5281/zenodo.25609283).
+
+Versão para a saúde: [Anonimizador Saúde](https://github.com/jardimadv-maker/anonimizador-saude-local-ia), DOI [10.5281/zenodo.25614400](https://doi.org/10.5281/zenodo.25614400).
+
+## Autor
+
+Daniel Fleischer Jardim, advogado (OAB/RS 55.402), Porto Alegre.
+
+- ORCID: [0009-0004-8222-5306](https://orcid.org/0009-0004-8222-5306)
+- LinkedIn: [daniel-fleischer-jardim-426604314](https://www.linkedin.com/in/daniel-fleischer-jardim-426604314/)
+
 ## Licença e créditos
 
 Copyright 2026 Daniel Fleischer Jardim.
